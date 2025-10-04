@@ -1,0 +1,343 @@
+You want the full Clean Architecture with MVVM (Kotlin + XML, Retrofit, Hilt) for the CoinGecko API just like in the YouTube video.
+I’ll give you the entire folder structure and all classes with no extra chat — only code + XML.
+
+📂 Folder Structure
+com.real.satellitenavigation
+│
+├── data
+│   ├── remote
+│   │   ├── CoinDto.kt
+│   │   ├── CoinGeckoApi.kt
+│   │   └── CoinRemoteDataSource.kt
+│   ├── repository
+│   │   └── CoinRepositoryImpl.kt
+│
+├── domain
+│   ├── model
+│   │   └── Coin.kt
+│   ├── repository
+│   │   └── CoinRepository.kt
+│   └── usecase
+│       └── GetCoinsUseCase.kt
+│
+├── di
+│   └── AppModule.kt
+│
+├── presentation
+│   ├── ui
+│   │   ├── MainActivity.kt
+│   │   └── adapter/CoinsAdapter.kt
+│   └── viewmodel/CoinsViewModel.kt
+│
+└── SatelliteNavApp.kt
+
+🟢 Domain Layer
+Coin.kt
+package com.real.satellitenavigation.domain.model
+
+data class Coin(
+    val id: String,
+    val symbol: String,
+    val name: String
+)
+
+CoinRepository.kt
+package com.real.satellitenavigation.domain.repository
+
+import com.real.satellitenavigation.domain.model.Coin
+
+interface CoinRepository {
+    suspend fun getCoins(): List<Coin>
+}
+
+GetCoinsUseCase.kt
+package com.real.satellitenavigation.domain.usecase
+
+import com.real.satellitenavigation.domain.model.Coin
+import com.real.satellitenavigation.domain.repository.CoinRepository
+import javax.inject.Inject
+
+class GetCoinsUseCase @Inject constructor(
+    private val repository: CoinRepository
+) {
+    suspend operator fun invoke(): List<Coin> = repository.getCoins()
+}
+
+🟢 Data Layer
+CoinDto.kt
+package com.real.satellitenavigation.data.remote
+
+import com.google.gson.annotations.SerializedName
+import com.real.satellitenavigation.domain.model.Coin
+
+data class CoinDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("symbol") val symbol: String,
+    @SerializedName("name") val name: String
+) {
+    fun toCoin(): Coin {
+        return Coin(id, symbol, name)
+    }
+}
+
+CoinGeckoApi.kt
+package com.real.satellitenavigation.data.remote
+
+import retrofit2.http.GET
+
+interface CoinGeckoApi {
+    @GET("coins/list")
+    suspend fun getCoins(): List<CoinDto>
+}
+
+CoinRemoteDataSource.kt
+package com.real.satellitenavigation.data.remote
+
+import javax.inject.Inject
+
+class CoinRemoteDataSource @Inject constructor(
+    private val api: CoinGeckoApi
+) {
+    suspend fun fetchCoins(): List<CoinDto> = api.getCoins()
+}
+
+CoinRepositoryImpl.kt
+package com.real.satellitenavigation.data.repository
+
+import com.real.satellitenavigation.data.remote.CoinRemoteDataSource
+import com.real.satellitenavigation.domain.model.Coin
+import com.real.satellitenavigation.domain.repository.CoinRepository
+import javax.inject.Inject
+
+class CoinRepositoryImpl @Inject constructor(
+    private val remoteDataSource: CoinRemoteDataSource
+) : CoinRepository {
+    override suspend fun getCoins(): List<Coin> {
+        return remoteDataSource.fetchCoins().map { it.toCoin() }
+    }
+}
+
+🟢 DI Layer
+AppModule.kt
+package com.real.satellitenavigation.di
+
+import com.real.satellitenavigation.data.remote.CoinGeckoApi
+import com.real.satellitenavigation.data.remote.CoinRemoteDataSource
+import com.real.satellitenavigation.data.repository.CoinRepositoryImpl
+import com.real.satellitenavigation.domain.repository.CoinRepository
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
+    @Binds
+    @Singleton
+    abstract fun bindCoinRepository(
+        impl: CoinRepositoryImpl
+    ): CoinRepository
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+    private const val BASE_URL = "https://api.coingecko.com/api/v3/"
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder().build()
+
+    @Provides
+    @Singleton
+    fun provideRetrofit(client: OkHttpClient): Retrofit =
+        Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(client)
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+
+    @Provides
+    @Singleton
+    fun provideCoinGeckoApi(retrofit: Retrofit): CoinGeckoApi =
+        retrofit.create(CoinGeckoApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideRemoteDataSource(api: CoinGeckoApi): CoinRemoteDataSource =
+        CoinRemoteDataSource(api)
+}
+
+🟢 Presentation Layer
+CoinsViewModel.kt
+package com.real.satellitenavigation.presentation.viewmodel
+
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.real.satellitenavigation.domain.model.Coin
+import com.real.satellitenavigation.domain.usecase.GetCoinsUseCase
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class CoinsViewModel @Inject constructor(
+    private val getCoinsUseCase: GetCoinsUseCase
+) : ViewModel() {
+
+    private val _coins = MutableLiveData<List<Coin>>()
+    val coins: LiveData<List<Coin>> = _coins
+
+    private val _error = MutableLiveData<String?>()
+    val error: LiveData<String?> = _error
+
+    fun loadCoins() {
+        viewModelScope.launch {
+            try {
+                _coins.value = getCoinsUseCase()
+            } catch (e: Exception) {
+                _error.value = e.message
+            }
+        }
+    }
+}
+
+CoinsAdapter.kt
+package com.real.satellitenavigation.presentation.ui.adapter
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import com.real.satellitenavigation.R
+import com.real.satellitenavigation.domain.model.Coin
+
+class CoinsAdapter : RecyclerView.Adapter<CoinsAdapter.CoinViewHolder>() {
+
+    private var coins: List<Coin> = emptyList()
+
+    fun setCoins(list: List<Coin>) {
+        coins = list
+        notifyDataSetChanged()
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CoinViewHolder {
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_coin, parent, false)
+        return CoinViewHolder(view)
+    }
+
+    override fun onBindViewHolder(holder: CoinViewHolder, position: Int) {
+        val coin = coins[position]
+        holder.name.text = coin.name
+        holder.symbol.text = coin.symbol
+    }
+
+    override fun getItemCount(): Int = coins.size
+
+    class CoinViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val name: TextView = itemView.findViewById(R.id.coin_name)
+        val symbol: TextView = itemView.findViewById(R.id.coin_symbol)
+    }
+}
+
+MainActivity.kt
+package com.real.satellitenavigation.presentation.ui
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.real.satellitenavigation.R
+import com.real.satellitenavigation.presentation.ui.adapter.CoinsAdapter
+import com.real.satellitenavigation.presentation.viewmodel.CoinsViewModel
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+
+    private lateinit var adapter: CoinsAdapter
+    private val viewModel: CoinsViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        val recyclerView = findViewById<RecyclerView>(R.id.recycler_view)
+        recyclerView.layoutManager = LinearLayoutManager(this)
+        adapter = CoinsAdapter()
+        recyclerView.adapter = adapter
+
+        viewModel.coins.observe(this) { list ->
+            list?.let { adapter.setCoins(it) }
+        }
+
+        viewModel.error.observe(this) { err ->
+            err?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+        }
+
+        viewModel.loadCoins()
+    }
+}
+
+🟢 App Class
+SatelliteNavApp.kt
+package com.real.satellitenavigation
+
+import android.app.Application
+import dagger.hilt.android.HiltAndroidApp
+
+@HiltAndroidApp
+class SatelliteNavApp : Application()
+
+🟢 XML Layouts
+res/layout/activity_main.xml
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recycler_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"/>
+</LinearLayout>
+
+res/layout/item_coin.xml
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:padding="12dp"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <TextView
+        android:id="@+id/coin_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="16sp"
+        android:textStyle="bold"/>
+
+    <TextView
+        android:id="@+id/coin_symbol"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="14sp"
+        android:textColor="@android:color/darker_gray"/>
+</LinearLayout>
+
+
+This is all classes + XML with Clean Architecture, Hilt, MVVM, Retrofit, and RecyclerView.
+
+Do you also want me to include the Gradle dependencies block (Retrofit, Hilt, RecyclerView, Lifecycle) so you can paste directly?

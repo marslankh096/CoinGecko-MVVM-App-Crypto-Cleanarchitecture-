@@ -1,0 +1,43 @@
+That crash log tells us exactly what happened:
+
+kotlin.NotImplementedError: An operation is not implemented: Not yet implemented
+at com.real.satellitenavigation.CoinRepositoryImpl.getAllCoins(CoinRepositoryImpl.kt:13)
+
+
+👉 This means in your CoinRepositoryImpl you still have the default stub:
+
+override suspend fun getAllCoins(): List<Coin> {
+    TODO("Not yet implemented")
+}
+
+
+That’s why it throws a NotImplementedError.
+
+✅ Fix
+
+Replace the TODO() with a real implementation that calls your remote data source.
+
+Correct CoinRepositoryImpl.kt
+package com.real.satellitenavigation.data.repository
+
+import com.real.satellitenavigation.data.remote.CoinRemoteDataSource
+import com.real.satellitenavigation.domain.model.Coin
+import com.real.satellitenavigation.domain.repository.CoinRepository
+import javax.inject.Inject
+
+class CoinRepositoryImpl @Inject constructor(
+    private val remoteDataSource: CoinRemoteDataSource
+) : CoinRepository {
+
+    override suspend fun getAllCoins(): List<Coin> {
+        return remoteDataSource.fetchCoins().map { it.toCoin() }
+    }
+}
+
+🔑 Key points
+
+remoteDataSource.fetchCoins() calls Retrofit (CoinGeckoApi.getCoins()).
+
+Each CoinDto is mapped into your domain model Coin via .toCoin() extension.
+
+No more TODO().
